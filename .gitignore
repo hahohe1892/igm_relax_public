@@ -1,0 +1,11 @@
+# input data (not part of the repository, see README)
+data/input_files/
+data/input_files_sarek/
+# run outputs
+sweeps_*/
+outputs/
+multirun/
+products/
+# Python
+__pycache__/
+*.pyc

@@ -1,0 +1,103 @@
+# Group calibrations with the elevation-dependent target flux divergence only (experiment relax_quad with the
+# quadratic term off: c_x = c_y = c_xx = c_xy = c_yy = 0): one parameter set (gradabl, gradacc, theta, tau0, A) per
+# study, shared by its glaciers; cost of a trial = mean of the glaciers' costs. Every glacier gets its own ELA* from the
+# net-balance constraint (smb_quad.py). Bounds, cost and sampler as sweep_quad.yaml, except 5 parameters, 150 trials
+# and 20 startup trials (4 per parameter).
+#   reference          Riukojietna, Rabots glaciär, Mårmaglaciären, Storglaciären: the parameters of EP1
+#                      (applied to the Sarek glaciers in sweep_cross.yaml and sweep_sarek_region.yaml)
+#   sarek              Jågåsjgaskajiegna, Suottasjiegna, Mihkajiegna, Bårddejiegna: EP3
+#   all_glaciers       all 8: EP2
+#   sarek_without_jag  Suottasjiegna, Mihkajiegna, Bårddejiegna; its best trial is used by sweep_sarek_region.yaml
+#                      (sarek_region_with_sarek_without_jag; run that after this calibration)
+#
+# Run from the repository root:
+#   python sweep/run_sweep.py sweep/sweep_profile.yaml --study <study>
+#   ... --dry-run          prints the igm_run commands of one trial, runs and writes nothing
+#   ... --profile rocm     settings for AMD GPUs
+# Running the same command again continues the study with n_trials MORE trials.
+# Trial folders: <sweep_dir>/<study>/<trial>/<RGI6-ID>/ ; results also in <sweep_dir>/<study>/trials.csv.
+igm:
+  workdir: ..                     # the repository root (relative to this file); igm_run is started here
+  command: igm_run
+  experiment: relax_quad
+  file_pattern: "{rid}_input.nc"
+
+objectives:
+  - name: cost                    # rmse_topg + pen_free (m), at the end of the relaxation
+    direction: minimize
+
+aggregate: mean                   # cost of a trial = mean of the glaciers' costs
+
+n_trials: 150                     # trials per call (assess afterwards whether more are needed)
+n_jobs: 4                         # igm_run processes at the same time on the GPU
+gpu_ids: [0]
+gpu_allow_growth: true
+trial_timeout: 7200
+
+storage: "sqlite:///{sweep_path}/{study}/optuna.db"
+study_name: relax_profile         # the Optuna study is relax_profile_<study>
+sweep_dir: sweeps_profile
+data_dir: data/input_files       # relative to workdir, or absolute
+miopen_db_dir: null
+
+# columns per glacier in trials.csv (keys of _igm_score.json)
+score_columns: [rmse_topg, bias_topg, rmse_thk, bias_thk, n_thk, n_free, f_free, pen_free, rmse_amb, vol_km3,
+                ela_q, leak_q, target_q, mean_amb_q]
+
+profiles:                         # --profile <name> replaces the top-level keys above
+  rocm:                           # AMD GPUs: the visible GPU is left as set by the system; one MIOpen
+    gpu_ids: []                   #   database per igm_run (runs starting together race on a shared one)
+    miopen_db_dir: /tmp
+
+sampler:
+  method: TPESampler
+  multivariate: true
+  n_startup_trials: 20            # random trials before TPE (4 per parameter, as sweep_quad)
+  constant_liar: true
+
+overrides:                        # quadratic term off (relax_quad's defaults are 0 too; explicit here)
+  shared.c_x: 0.0
+  shared.c_y: 0.0
+  shared.c_xx: 0.0
+  shared.c_xy: 0.0
+  shared.c_yy: 0.0
+
+parameters:
+  # elevation profile of amb (the ELA follows from the net-balance constraint, smb_quad.py)
+  - name: shared.gradabl          # m ice eq./yr per m, below the ELA
+    type: float
+    low: 0.001
+    high: 0.015
+  - name: shared.gradacc          # above the ELA (> 0: the net balance must increase with the ELA going down)
+    type: float
+    low: 0.0005
+    high: 0.010
+
+  - name: shared.theta            # amb_usurf alpha. The bed moves by (theta - 0.6) x residual per year (amb_thk alpha
+    type: float                   #   0.6): at 0.6 it would not move at all
+    low: 0.01
+    high: 0.3
+    log: true
+
+  - name: shared.tau0             # MPa at u_ref = 100 m/a, spatially constant
+    type: float
+    low: 0.05
+    high: 1.0
+    log: true
+
+  - name: processes.iceflow.physics.viscosity.arrhenius   # MPa^-3 a^-1
+    type: float
+    low: 20.0
+    high: 120.0
+    log: true
+
+studies:
+  reference:                                     # Riukojietna, Rabots, Mårma, Storglaciären
+    glaciers: [RGI60-08.00006, RGI60-08.00188, RGI60-08.00199, RGI60-08.00213]
+  sarek:                                         # Jågåsjgaskajiegna, Suottasjiegna, Mihkajiegna, Bårddejiegna
+    glaciers: [RGI60-08.00090, RGI60-08.00103, RGI60-08.00121, RGI60-08.00146]
+  sarek_without_jag:                             # Suottasjiegna, Mihkajiegna, Bårddejiegna (sarek without 00090)
+    glaciers: [RGI60-08.00103, RGI60-08.00121, RGI60-08.00146]
+  all_glaciers:                                  # reference + sarek: all 8 with one parameter set
+    glaciers: [RGI60-08.00006, RGI60-08.00188, RGI60-08.00199, RGI60-08.00213,
+               RGI60-08.00090, RGI60-08.00103, RGI60-08.00121, RGI60-08.00146]

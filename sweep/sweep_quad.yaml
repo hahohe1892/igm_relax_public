@@ -1,0 +1,115 @@
+# EP4 (local high resolution): calibration with the full target flux divergence (elevation profile + quadratic in
+# x, y; experiment relax_quad, user process smb_quad), one Optuna study per Sarek glacier, 10 parameters, 400 trials.
+#
+# Objective: cost = rmse_topg + pen_free (score_thkobs): the bed misfit against the radar bed (topgobs) plus a mild
+# penalty for ice-free cells at the end (no cost up to 1 % of the mask, then 1 m per % of the mask; see
+# user/conf/processes/score_thkobs.yaml).
+#
+# Run from the repository root:
+#   python sweep/run_sweep.py sweep/sweep_quad.yaml --study <study>
+#   ... --dry-run          prints the igm_run commands of one trial, runs and writes nothing
+#   ... --profile rocm     settings for AMD GPUs
+#   python sweep/run_sweep.py sweep/sweep_quad.yaml --study all     # all 4 glaciers, one after another
+# Running the same command again continues the study with n_trials MORE trials.
+# Trial folders: <sweep_dir>/<study>/<trial>/<RGI6-ID>/ ; results also in <sweep_dir>/<study>/trials.csv.
+
+igm:
+  workdir: ..                     # the repository root (relative to this file); igm_run is started here
+  command: igm_run
+  experiment: relax_quad
+  file_pattern: "{rid}_input.nc"
+
+objectives:
+  - name: cost                    # rmse_topg + pen_free (m), at the end of the relaxation
+    direction: minimize
+
+aggregate: mean                   # single-glacier studies: the glacier's own value
+
+n_trials: 400                     # trials per call
+n_jobs: 4                         # igm_run processes at the same time on the GPU
+gpu_ids: [0]
+gpu_allow_growth: true
+trial_timeout: 7200
+
+storage: "sqlite:///{sweep_path}/{study}/optuna.db"
+study_name: relax_quad            # the Optuna study is relax_quad_<RGI6-ID>
+sweep_dir: sweeps_quad
+data_dir: data/input_files       # relative to workdir, or absolute
+miopen_db_dir: null
+
+# columns per glacier in trials.csv (keys of _igm_score.json)
+score_columns: [rmse_topg, bias_topg, rmse_thk, bias_thk, n_thk, n_free, f_free, pen_free, rmse_amb, vol_km3,
+                ela_q, leak_q, target_q, mean_amb_q]
+
+profiles:                         # --profile <name> replaces the top-level keys above
+  rocm:                           # AMD GPUs: the visible GPU is left as set by the system; one MIOpen
+    gpu_ids: []                   #   database per igm_run (runs starting together race on a shared one)
+    miopen_db_dir: /tmp
+
+sampler:
+  method: TPESampler
+  multivariate: true
+  n_startup_trials: 40            # random trials before TPE (4 per parameter)
+  constant_liar: true
+
+overrides: {}
+
+parameters:
+  # elevation profile of amb (the ELA follows from the net-balance constraint, smb_quad.py)
+  - name: shared.gradabl          # m ice eq./yr per m, below the ELA
+    type: float
+    low: 0.001
+    high: 0.015
+  - name: shared.gradacc          # above the ELA (> 0: the net balance must increase with the ELA going down)
+    type: float
+    low: 0.0005
+    high: 0.010
+
+  # quadratic in x, y: c_k = RMS amb (m ice eq./yr) the term adds over the mask (each term has zero mean and unit
+  # RMS there, smb_quad.py), same bounds for all. For scale: the elevation profile itself has an RMS of ~0.2-1.3 m/a
+  # over the mask; a term's peak is 2-2.5x its RMS for x, y (far ends) and up to ~5x for x², y² (one end), so
+  # +-1 m/a allows +-2-5 m/a locally (e.g. avalanche-fed headwalls)
+  - name: shared.c_x
+    type: float
+    low: -1.0
+    high: 1.0
+  - name: shared.c_y
+    type: float
+    low: -1.0
+    high: 1.0
+  - name: shared.c_xx
+    type: float
+    low: -1.0
+    high: 1.0
+  - name: shared.c_xy
+    type: float
+    low: -1.0
+    high: 1.0
+  - name: shared.c_yy
+    type: float
+    low: -1.0
+    high: 1.0
+
+  - name: shared.theta            # amb_usurf alpha. The bed moves by (theta - 0.6) x residual per year (amb_thk alpha
+    type: float                   #   0.6): at 0.6 it would not move at all
+    low: 0.01
+    high: 0.3
+    log: true
+
+  - name: shared.tau0             # MPa at u_ref = 100 m/a, spatially constant
+    type: float
+    low: 0.05
+    high: 1.0
+    log: true
+
+  - name: processes.iceflow.physics.viscosity.arrhenius   # MPa^-3 a^-1
+    type: float
+    low: 20.0
+    high: 120.0
+    log: true
+
+studies:
+  RGI60-08.00090: {glaciers: [RGI60-08.00090]}   # Jågåsjgaskajiegna
+  RGI60-08.00103: {glaciers: [RGI60-08.00103]}   # Suottasjiegna
+  RGI60-08.00121: {glaciers: [RGI60-08.00121]}   # Mihkajiegna
+  RGI60-08.00146: {glaciers: [RGI60-08.00146]}   # Bårddejiegna

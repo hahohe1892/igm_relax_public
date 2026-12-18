@@ -1,0 +1,127 @@
+# Time relaxation runs over all glaciers of the Sarek region with the calibrated parameter sets, no sweep: all 126 glaciers of
+# the 2017 Sarek outlines (141 km2) relaxed with the parameters of the best trial of a group calibration
+# (sweep_profile.yaml; one trial per study):
+#   sarek_region_with_reference          EP1: reference trial 146
+#   sarek_region_with_all                EP2: all_glaciers trial 141
+#   sarek_region_with_sarek              EP3: sarek trial 120
+#   sarek_region_with_sarek_without_jag  the best trial of sarek_without_jag, read from that study's Optuna database
+#                                        when the study starts (bounds_from); run the calibration first
+#   sarek_region_test                    5 glaciers with the sarek set, a quick check of the setup: the smallest
+#                                        (00150, 00111), a padded grid (00039), a 100 m grid (00021) and 00090
+# Inputs: data/input_files_sarek/<RGI6-ID>_input.nc (thkobs/topgobs all NaN except on the radar glaciers).
+# Same experiment (relax_quad, quadratic term off), constraint and score as sweep_profile.yaml; parameters pinned with
+# per-study bounds low = high (exact values of the calibration trials). Every glacier gets its own ELA*.
+# Objective vol_km3 (mean over the glaciers), only so that a trial completes: the cost (bed RMSE + ice-free penalty) is
+# NaN without radar data and would fail the trial. A glacier whose run fails still fails the whole trial; its
+# _igm_score.json files are on disk either way.
+#
+# Run from the repository root:
+#   python sweep/run_sweep.py sweep/sweep_sarek_region.yaml --study <study>
+#   ... --dry-run          prints the igm_run commands of one trial, runs and writes nothing
+#   ... --profile rocm     settings for AMD GPUs
+# Running a study again adds another trial with the same parameters: run each once.
+# Outputs: <sweep_dir>/<study>/0000/<RGI6-ID>/, <sweep_dir>/<study>/trials.csv
+igm:
+  workdir: ..                     # the repository root (relative to this file); igm_run is started here
+  command: igm_run
+  experiment: relax_quad
+  file_pattern: "{rid}_input.nc"
+
+objectives:
+  - name: vol_km3                 # final ice volume (km3); the mean over the glaciers is the trial value
+    direction: minimize           # irrelevant: one trial per study
+aggregate: mean
+
+n_trials: 1
+n_jobs: 4                         # igm_runs at the same time on the GPU (126 per study: ~1-2 h)
+gpu_ids: [0]
+gpu_allow_growth: true
+trial_timeout: 7200               # per igm_run
+storage: "sqlite:///{sweep_path}/{study}/optuna.db"
+study_name: relax_sarek_region    # the Optuna study is relax_sarek_region_<study>
+sweep_dir: sweeps_sarek_region
+data_dir: data/input_files_sarek # relative to workdir, or absolute
+miopen_db_dir: null
+
+# columns per glacier in trials.csv (keys of _igm_score.json); rmse/bias are NaN except on the 4 radar glaciers
+score_columns: [vol_km3, f_free, n_free, pen_free, rmse_topg, bias_topg, rmse_thk, bias_thk, n_thk, rmse_amb,
+                ela_q, leak_q, target_q, mean_amb_q]
+
+profiles:                         # --profile <name> replaces the top-level keys above
+  rocm:                           # AMD GPUs: the visible GPU is left as set by the system; one MIOpen
+    gpu_ids: []                   #   database per igm_run (runs starting together race on a shared one)
+    miopen_db_dir: /tmp
+
+sampler:                          # irrelevant: every parameter is pinned
+  method: RandomSampler
+  seed: 0
+
+overrides:                        # quadratic term off, as sweep_profile.yaml
+  shared.c_x: 0.0
+  shared.c_y: 0.0
+  shared.c_xx: 0.0
+  shared.c_xy: 0.0
+  shared.c_yy: 0.0
+
+parameters:                       # as sweep_profile.yaml (names, types, log); the values come from studies.<name>.bounds
+  - {name: shared.gradabl, type: float, low: 0.001, high: 0.015}
+  - {name: shared.gradacc, type: float, low: 0.0005, high: 0.010}
+  - {name: shared.theta, type: float, low: 0.01, high: 0.3, log: true}
+  - {name: shared.tau0, type: float, low: 0.05, high: 1.0, log: true}
+  - {name: processes.iceflow.physics.viscosity.arrhenius, type: float, low: 20.0, high: 120.0, log: true}
+
+sarek_glaciers: &sarek            # the 126 RGI6 IDs of the 2017 Sarek outlines
+              [
+                RGI60-08.00019, RGI60-08.00021, RGI60-08.00022, RGI60-08.00023, RGI60-08.00024, RGI60-08.00025,
+                RGI60-08.00026, RGI60-08.00027, RGI60-08.00029, RGI60-08.00030, RGI60-08.00031, RGI60-08.00032,
+                RGI60-08.00033, RGI60-08.00034, RGI60-08.00035, RGI60-08.00036, RGI60-08.00037, RGI60-08.00038,
+                RGI60-08.00039, RGI60-08.00040, RGI60-08.00041, RGI60-08.00042, RGI60-08.00043, RGI60-08.00044,
+                RGI60-08.00045, RGI60-08.00046, RGI60-08.00047, RGI60-08.00055, RGI60-08.00057, RGI60-08.00058,
+                RGI60-08.00061, RGI60-08.00063, RGI60-08.00068, RGI60-08.00069, RGI60-08.00070, RGI60-08.00072,
+                RGI60-08.00073, RGI60-08.00076, RGI60-08.00077, RGI60-08.00078, RGI60-08.00079, RGI60-08.00080,
+                RGI60-08.00081, RGI60-08.00082, RGI60-08.00083, RGI60-08.00084, RGI60-08.00085, RGI60-08.00086,
+                RGI60-08.00087, RGI60-08.00088, RGI60-08.00089, RGI60-08.00090, RGI60-08.00091, RGI60-08.00092,
+                RGI60-08.00093, RGI60-08.00094, RGI60-08.00095, RGI60-08.00096, RGI60-08.00097, RGI60-08.00098,
+                RGI60-08.00099, RGI60-08.00100, RGI60-08.00101, RGI60-08.00102, RGI60-08.00103, RGI60-08.00104,
+                RGI60-08.00105, RGI60-08.00106, RGI60-08.00107, RGI60-08.00108, RGI60-08.00109, RGI60-08.00110,
+                RGI60-08.00111, RGI60-08.00112, RGI60-08.00113, RGI60-08.00114, RGI60-08.00115, RGI60-08.00116,
+                RGI60-08.00117, RGI60-08.00118, RGI60-08.00119, RGI60-08.00120, RGI60-08.00121, RGI60-08.00122,
+                RGI60-08.00123, RGI60-08.00124, RGI60-08.00125, RGI60-08.00126, RGI60-08.00127, RGI60-08.00128,
+                RGI60-08.00129, RGI60-08.00130, RGI60-08.00131, RGI60-08.00132, RGI60-08.00133, RGI60-08.00134,
+                RGI60-08.00135, RGI60-08.00136, RGI60-08.00137, RGI60-08.00138, RGI60-08.00139, RGI60-08.00140,
+                RGI60-08.00141, RGI60-08.00142, RGI60-08.00143, RGI60-08.00144, RGI60-08.00145, RGI60-08.00146,
+                RGI60-08.00147, RGI60-08.00148, RGI60-08.00149, RGI60-08.00150, RGI60-08.00151, RGI60-08.00152,
+                RGI60-08.00153, RGI60-08.00154, RGI60-08.00155, RGI60-08.00156, RGI60-08.00157, RGI60-08.00158,
+                RGI60-08.00159, RGI60-08.00160, RGI60-08.00161, RGI60-08.00162, RGI60-08.00163, RGI60-08.00262]
+
+studies:
+  sarek_region_with_sarek:       # EP3: sarek trial 120 (best, cost 44.89)
+    glaciers: *sarek
+    bounds: &sarek_set
+      shared.gradabl: [0.014877391001209167, 0.014877391001209167]
+      shared.gradacc: [0.006405248998195126, 0.006405248998195126]
+      shared.theta: [0.032337289014174465, 0.032337289014174465]
+      shared.tau0: [0.10818586970388232, 0.10818586970388232]
+      processes.iceflow.physics.viscosity.arrhenius: [113.90804229202612, 113.90804229202612]
+  sarek_region_with_reference:   # EP1: reference trial 146 (best, cost 46.63)
+    glaciers: *sarek
+    bounds: &reference
+      shared.gradabl: [0.01457566303282856, 0.01457566303282856]
+      shared.gradacc: [0.004925090500148551, 0.004925090500148551]
+      shared.theta: [0.2526984438505826, 0.2526984438505826]
+      shared.tau0: [0.2200959209343122, 0.2200959209343122]
+      processes.iceflow.physics.viscosity.arrhenius: [110.53188392396021, 110.53188392396021]
+  sarek_region_with_all:         # EP2: all_glaciers trial 141 (best, cost 49.35)
+    glaciers: *sarek
+    bounds: &all
+      shared.gradabl: [0.010581796231130352, 0.010581796231130352]
+      shared.gradacc: [0.009072296803157603, 0.009072296803157603]
+      shared.theta: [0.19391683729639192, 0.19391683729639192]
+      shared.tau0: [0.11726986441925918, 0.11726986441925918]
+      processes.iceflow.physics.viscosity.arrhenius: [112.86619023912678, 112.86619023912678]
+  sarek_region_with_sarek_without_jag:   # best trial of sweep_profile.yaml's study sarek_without_jag
+    glaciers: *sarek
+    bounds_from: {config: sweep_profile.yaml, study: sarek_without_jag}
+  sarek_region_test:            # 5 glaciers with the sarek set
+    glaciers: [RGI60-08.00021, RGI60-08.00039, RGI60-08.00090, RGI60-08.00111, RGI60-08.00150]
+    bounds: *sarek_set

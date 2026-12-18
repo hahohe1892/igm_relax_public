@@ -1,0 +1,13 @@
+prep_relaxation:
+  # Input variable holding the glacier mask (1 = ice); copied to state.icemask
+  # unless the file already provides icemask.
+  mask_variable: mask
+  # Set dhdt_obs = 0 so that time_relaxation's amb = smb - dhdt_obs equals the
+  # parametrised profile of the smb module (simple). false: keep amb = smb - dhdt.
+  amb_is_profile: true
+  # Start without ice outside icemask (no step ever updates it there) and
+  # rebuild topg = usurf - thk.
+  zero_thk_outside_icemask: true
+  # Drop thkobs and topgobs outside icemask (e.g. 355 cells on Rabots glaciär) so
+  # they are neither scored nor saved.
+  thkobs_on_icemask_only: true

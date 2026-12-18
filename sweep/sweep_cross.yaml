@@ -1,0 +1,71 @@
+# EP1 on the four Sarek calibration glaciers, no sweep: the Sarek glaciers relaxed with the parameters of the best
+# trial of the reference group calibration (sweep_profile.yaml, study reference; one trial):
+#   sarek_with_reference   Sarek glaciers with the parameters of reference trial 146 (best, cost 46.63)
+# Same experiment (relax_quad, quadratic term off), constraint, cost and score columns as sweep_profile.yaml. The five
+# parameters are pinned with per-study bounds low = high (studies.<name>.bounds; Optuna returns that value exactly).
+# Every glacier still gets its own ELA* from the net-balance constraint, as in the group studies.
+#
+# Run from the repository root:
+#   python sweep/run_sweep.py sweep/sweep_cross.yaml --study <study>
+#   ... --dry-run          prints the igm_run commands of one trial, runs and writes nothing
+#   ... --profile rocm     settings for AMD GPUs
+# Running a study again adds another trial with the same parameters: run each once.
+# Outputs next to the group calibrations: <sweep_dir>/<study>/0000/<RGI6-ID>/, <sweep_dir>/<study>/trials.csv
+igm:
+  workdir: ..                     # the repository root (relative to this file); igm_run is started here
+  command: igm_run
+  experiment: relax_quad
+  file_pattern: "{rid}_input.nc"
+
+objectives:
+  - name: cost                    # rmse_topg + pen_free (m), at the end of the relaxation
+    direction: minimize
+aggregate: mean                   # cost of the trial = mean of the glaciers' costs (as the group calibrations)
+
+n_trials: 1
+n_jobs: 4                         # the 4 glaciers at the same time on the GPU
+gpu_ids: [0]
+gpu_allow_growth: true
+trial_timeout: 7200
+storage: "sqlite:///{sweep_path}/{study}/optuna.db"
+study_name: relax_profile         # the Optuna study is relax_profile_<study>
+sweep_dir: sweeps_profile         # same folder as sweep_profile.yaml
+data_dir: data/input_files       # relative to workdir, or absolute
+miopen_db_dir: null
+
+# columns per glacier in trials.csv (keys of _igm_score.json), as sweep_profile.yaml
+score_columns: [rmse_topg, bias_topg, rmse_thk, bias_thk, n_thk, n_free, f_free, pen_free, rmse_amb, vol_km3,
+                ela_q, leak_q, target_q, mean_amb_q]
+
+profiles:                         # --profile <name> replaces the top-level keys above
+  rocm:                           # AMD GPUs: the visible GPU is left as set by the system; one MIOpen
+    gpu_ids: []                   #   database per igm_run (runs starting together race on a shared one)
+    miopen_db_dir: /tmp
+
+sampler:                          # irrelevant: every parameter is pinned
+  method: RandomSampler
+  seed: 0
+
+overrides:                        # quadratic term off, as sweep_profile.yaml
+  shared.c_x: 0.0
+  shared.c_y: 0.0
+  shared.c_xx: 0.0
+  shared.c_xy: 0.0
+  shared.c_yy: 0.0
+
+parameters:                       # as sweep_profile.yaml (names, types, log); the values come from studies.<name>.bounds
+  - {name: shared.gradabl, type: float, low: 0.001, high: 0.015}
+  - {name: shared.gradacc, type: float, low: 0.0005, high: 0.010}
+  - {name: shared.theta, type: float, low: 0.01, high: 0.3, log: true}
+  - {name: shared.tau0, type: float, low: 0.05, high: 1.0, log: true}
+  - {name: processes.iceflow.physics.viscosity.arrhenius, type: float, low: 20.0, high: 120.0, log: true}
+
+studies:
+  sarek_with_reference:           # Jågåsjgaskajiegna, Suottasjiegna, Mihkajiegna, Bårddejiegna; reference trial 146
+    glaciers: [RGI60-08.00090, RGI60-08.00103, RGI60-08.00121, RGI60-08.00146]
+    bounds:
+      shared.gradabl: [0.01457566303282856, 0.01457566303282856]
+      shared.gradacc: [0.004925090500148551, 0.004925090500148551]
+      shared.theta: [0.2526984438505826, 0.2526984438505826]
+      shared.tau0: [0.2200959209343122, 0.2200959209343122]
+      processes.iceflow.physics.viscosity.arrhenius: [110.53188392396021, 110.53188392396021]

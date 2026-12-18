@@ -1,0 +1,18 @@
+smb_quad:
+  # amb = elevation profile + quadratic in x, y (m ice eq./a); ELA from the net-balance constraint (smb_quad.py).
+  # The experiment sets the swept values through its shared block.
+  gradabl: 0.005            # m ice eq./a per m, below the ELA
+  gradacc: 0.003            # above the ELA
+  accmax: 100.0             # cap above the ELA
+  c_x: 0.0                  # m ice eq./a: RMS over the mask of the term in x (each term has zero mean and unit RMS
+  c_y: 0.0                  #   on the mask), ... in y
+  c_xx: 0.0                 #   ... in x²
+  c_xy: 0.0                 #   ... in xy
+  c_yy: 0.0                 #   ... in y²
+  update_freq: 1.0          # years between updates (as smb simple)
+  mask_variable: icemask
+  leak:                     # net balance over the mask = min(max(0, outflow through the mask boundary), max)
+    enabled: true
+    tau: 10.0               # years; exponential smoothing of the outflow
+    max: 0.5                # m ice eq./a, mean over the mask; cap on the leakage allowance
+  smb_outside_icemask: -10.0

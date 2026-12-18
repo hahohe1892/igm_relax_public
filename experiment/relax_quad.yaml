@@ -1,0 +1,190 @@
+# @package _global_
+
+# Bed relaxation with IGM's time_relaxation for one glacier, scored against the radar bed (and thickness).
+#
+# Target flux divergence (apparent mass balance, amb; user process smb_quad, see smb_quad.py):
+#     amb = b(z; gradabl, gradacc, ELA*) + c_x f_x + c_y f_y + c_xx f_xx + c_xy f_xy + c_yy f_yy
+#   b: piecewise linear in the surface elevation z, gradient gradabl below and gradacc above ELA*;
+#   f_k: x, y, x², xy, y² relative to the centroid of the glacier mask, each with zero mean and unit standard
+#     deviation over the mask, so that c_k is the RMS amb (m ice eq./a) the term adds (c_k = 0: elevation only);
+#   ELA* is not a parameter: it is set every model year so that the mean amb over the mask equals
+#     min(max(0, outflow through the mask boundary), leak.max).
+# prep_relaxation sets dhdt_obs = 0 so that time_relaxation's amb = smb - dhdt_obs is the smb_quad field; any
+# dhdt / mass-balance fields in the input file are not used.
+#
+# Relaxation steps: amb_thk (alpha 0.60) and amb_usurf (alpha theta = shared.theta) share the residual
+# r = amb - divflux; both rebuild topg = usurf - thk (geometry_policy recompute_topg), so the bed moves by
+# (theta - 0.6) r per year. Basal sliding: one spatially constant reference shear stress tau0 (no friction step).
+# score_thkobs scores the final state: cost = rmse_topg + pen_free (ice-free penalty).
+#
+# Input: <RGI6-ID>_input.nc in core.folder_data (see README: usurf, thk, topg, mask, thkobs, topgobs).
+# Run from the repository root:
+#   igm_run +experiment=relax_quad inputs.local.filename=RGI60-08.00090_input.nc
+# Calibration:  python sweep/run_sweep.py sweep/sweep_quad.yaml --study RGI60-08.00090
+
+core:
+  check_compat_params: false        # time_relaxation produces amb/divflux internally; shared is a custom block
+  folder_data: data/input_files     # relative to the directory igm_run is started from
+
+defaults:
+  - /user/conf/inputs@inputs:
+      - prep_relaxation
+  - /user/conf/processes@processes:
+      - smb_quad
+      - score_thkobs
+  - override /inputs:
+      - local
+      - prep_relaxation
+  - override /assimilations:
+      - time_relaxation
+  - override /processes:
+      - iceflow
+      - smb_quad
+      - score_thkobs
+  - override /outputs:
+      - local
+
+# ---- settings set by the sweep: the single place to change them ----
+shared:
+  # apparent mass balance: elevation profile (m ice eq./a per m; the ELA follows from the net-balance constraint)
+  gradabl: 0.005               # below the ELA
+  gradacc: 0.003               # above the ELA
+  accmax: 100.0                # cap above the ELA (m ice eq./a); not swept
+  # ... plus the quadratic in x, y (m ice eq./a, RMS over the mask of each term; see smb_quad.py)
+  c_x: 0.0
+  c_y: 0.0
+  c_xx: 0.0
+  c_xy: 0.0
+  c_yy: 0.0
+  theta: 0.03                  # amb_usurf alpha: magnitude of the surface updates
+  tau0: 0.2                    # MPa at u_ref = 100 m/a, spatially constant (no friction step)
+
+inputs:
+  local:
+    filename: RGI60-08.00090_input.nc   # set per glacier by the sweep
+
+processes:
+
+  iceflow:
+    method: unified
+    physics:
+      sliding:
+        tau_ref: ${shared.tau0}
+        u_ref:   100.0
+      viscosity:
+        arrhenius: 78.0           # MPa^-3 a^-1, uniform; swept
+    numerics:
+      Nz: 4
+      basis_horizontal: mac       # central has a checkerboard null mode
+      basis_vertical: Lagrange
+    unified:
+      mapping: network
+      inputs: [thk, usurf, arrhenius, tau_ref, dX]
+      optimizer: soap
+      nbit_init: 1000             # iterations of the initial emulator training
+      nbit: 5
+      nbit_warmup: -1
+      retrain_freq: 5
+      normalization:              # default tau_ref scaling (0.15 +- 0.06 MPa) would put the swept 0.05-1 MPa up to
+        fixed:                    #   ~13 SD out; the network is trained from scratch in every run
+          inputs_offsets:
+            tau_ref: 0.3
+          inputs_variances:
+            tau_ref: 0.1
+      network:
+        pretrained: false
+        architecture: dahunet
+        params:
+          backend: cnn
+          features: [dsdx, dsdy, grad_s, u_sia, u_weertman]
+          nb_out_filter: 24
+          nb_layers: 6
+          conv_ker_size: 3
+          residual: true
+
+  smb_quad:
+    gradabl: ${shared.gradabl}
+    gradacc: ${shared.gradacc}
+    accmax: ${shared.accmax}
+    c_x: ${shared.c_x}
+    c_y: ${shared.c_y}
+    c_xx: ${shared.c_xx}
+    c_xy: ${shared.c_xy}
+    c_yy: ${shared.c_yy}
+    update_freq: 1.0
+    leak:                         # net balance = min(max(0, outflow through the mask boundary), max)
+      enabled: true
+      tau: 10.0                   # years, smoothing of the outflow
+      max: 0.5                    # m ice eq./a (mean over the mask)
+    smb_outside_icemask: -10.0
+
+assimilations:
+  time_relaxation:
+
+    forward_model: iceflow
+    pre_processes:  [smb_quad]      # amb field on the evolving surface
+    post_processes: []
+    mask: icemask
+
+    time:
+      start: 0.0
+      end:   300.0                  # years of relaxation
+      step:  0.1
+      save:  50.0
+      cfl:   0.2
+
+    steps:
+
+      # --- apparent-mass-balance bed inversion (two coupled geometry steps) ---
+      - name: amb_thk
+        residual:
+          kind: linear
+          target: amb
+          current: divflux
+        update:
+          kind: additive
+          alpha: 0.60
+        control:
+          field: thk
+          bounds: [0.0, 800.0]
+        mask: icemask
+        geometry_policy: recompute_topg
+
+      - name: amb_usurf
+        shares_residual_with: amb_thk
+        residual:
+          kind: linear
+          target: amb
+          current: divflux
+        update:
+          kind: additive
+          alpha: ${shared.theta}
+        control:
+          field: usurf
+          floor_at: topg
+        mask: icemask
+        geometry_policy: recompute_topg
+
+    outputs:
+      misfits:
+        path: misfits.csv
+        track:
+          - step: amb_thk
+            kind: rmse
+
+outputs:
+  local:
+    output_file: output.nc
+    vars_to_save:
+      - thk
+      - topg
+      - usurf
+      - velbar_mag
+      - velsurf_mag
+      - velbase_mag
+      - smb
+      - amb
+      - divflux
+      - icemask
+      - thkobs
+      - topgobs

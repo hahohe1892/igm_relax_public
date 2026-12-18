@@ -1,0 +1,10 @@
+score_thkobs:
+  # Score only thkobs cells inside icemask
+  on_icemask_only: true
+  # Ice-free cells (thk < thk_m on icemask) at the end: cost = rmse_topg + weight_m * max(0, f_free - tol), with
+  # f_free the fraction of the mask. A few ice-free cells cost nothing; beyond tol, each 1 % of the mask adds
+  # weight_m / 100 m (100 m: 1 m per %; a glacier that melts away entirely: ~ +99 m).
+  free:
+    thk_m: 1.0
+    tol: 0.01
+    weight_m: 100.0
